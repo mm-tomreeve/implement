@@ -15,6 +15,11 @@
         needed: "{{ 'mattermost' in mmd_selected }}"
         dir: false
         hint: Copy the Enterprise licence there, or leave the setting blank and upload it in the System Console later.
+      - setting: mattermost_tarball
+        path: "{{ mattermost_tarball }}"
+        needed: "{{ 'mattermost' in mmd_selected }}"
+        dir: false
+        hint: Copy the build there, or leave the setting blank to install a release.
       - setting: mattermost_opensearch_ca_file
         path: "{{ mattermost_opensearch_ca_file }}"
         needed: "{{ 'mattermost' in mmd_selected }}"

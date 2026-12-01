@@ -98,7 +98,25 @@
     - "'mattermost' in mmd_selected"
     - mmd_mattermost_installed | length > 0
     - not (mmd_mattermost_hold | bool)
+    - mattermost_tarball | length == 0
     - mattermost_version_channel != 'pinned' or mattermost_version is version(mmd_mattermost_installed, '>')
+
+- name: Add a finding when Mattermost comes from a local build
+  ansible.builtin.set_fact:
+    mmd_findings: >-
+      {{ mmd_findings + [{
+           'id': 'mattermost-tarball',
+           'severity': 'medium',
+           'message': 'Mattermost comes from ' ~ mattermost_tarball ~ ', a build nobody has signed.',
+           'advice': 'Fine for testing an unreleased build, not for production. Its SHA-256 is recorded instead of '
+                     ~ 'checking a signature (Appendix A of the report). Re-runs reinstall Mattermost whenever the file changes'
+                     ~ (', stopping it and dumping the database to ' ~ mattermost_backup_dir ~ ' first.'
+                        if mattermost_upgrade_backup | bool else '; mattermost_upgrade_backup is off, so have a backup ready.')
+                     ~ ' Two builds can share a version number but not a database schema, so going back to an'
+                     ~ ' earlier build of the same version is not caught: restore its dump instead.'}] }}
+  when:
+    - "'mattermost' in mmd_selected"
+    - mattermost_tarball | length > 0
 
 - name: Add a finding when the pinned Mattermost is older than the installed one
   ansible.builtin.set_fact:
@@ -113,7 +131,8 @@
   when:
     - "'mattermost' in mmd_selected"
     - mmd_mattermost_installed | length > 0
-    - mattermost_version_channel == 'pinned'
+    - mattermost_version_channel == 'pinned' or mattermost_tarball | length > 0
+    - mattermost_version | length > 0
     - mattermost_version is version(mmd_mattermost_installed, '<')
 
 - name: Add a finding about how replication fails over

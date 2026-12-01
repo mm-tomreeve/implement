@@ -376,25 +376,30 @@ Disk use where data lives:
 {% for c in sel %}
 {% set cat = mmd_catalogue[c] %}
 {% set art = (mmd_artifacts | default({}))[c] | default({}) %}
+{% set local_build = art.source | default('') == 'tarball' %}
+{% set install_label = art.install_name | regex_replace('^mattermost-', '') if art.install_name is defined else art.version | default('') %}
 ### {{ cat.title | regex_replace(' [0-9.]+$', '') }}
 
 {{ cat.summary }}
 
 | | |
 |---|---|
-| Version | {{ version_of(c) }}{% if c == 'mattermost' and mmd_mattermost_previous | default('') and mmd_mattermost_previous != version_of(c) %} (upgraded from {{ mmd_mattermost_previous }}{{ '; database dumped first to `' ~ mmd_mattermost_backup ~ '`' if mmd_mattermost_backup | default('') else '' }}){% endif %} |
+| Version | {{ version_of(c) }}{{ ' (local build)' if local_build else '' }}{% if c == 'mattermost' and mmd_mattermost_previous | default('') and mmd_mattermost_previous != install_label %} (upgraded from {{ mmd_mattermost_previous }}{{ '; database dumped first to `' ~ mmd_mattermost_backup ~ '`' if mmd_mattermost_backup | default('') else '' }}){% endif %} |
 {% if c == 'mattermost' %}
-| Edition | {{ mattermost_edition | capitalize }}{{ ', ESR' if art.esr | default(false) else '' }} (channel {{ mattermost_version_channel }}) |
+| Edition | {{ mattermost_edition | capitalize }}{{ ' (a local build, not a release)' if local_build else (', ESR' if art.esr | default(false) else '') ~ ' (channel ' ~ mattermost_version_channel ~ ')' }} |
 {% endif %}
-| Source | {{ cat.source }} |
+{% if art.build_hash | default('') %}
+| Build | hash `{{ art.build_hash }}`{{ ', built ' ~ art.build_date if art.build_date | default('') else '' }}{{ ', build number ' ~ art.build_number if art.build_number | default('') else '' }} |
+{% endif %}
+| Source | {{ ('`' ~ art.path ~ '` (mattermost_tarball), unsigned') if local_build else cat.source }} |
 {% if art %}
 | Artifact | `{{ art.filename }}` |
 | SHA-256 | `{{ art.sha256 }}` |
-| Checked against | {{ art.checksum_source if art.checksum_verified else 'no published checksum' }}; signature {{ art.signature }} |
+| Checked against | {{ art.checksum_source if art.checksum_verified else ('nothing: the SHA-256 is recorded, not checked' if local_build else 'no published checksum') }}; signature {{ art.signature }} |
 {% endif %}
 | Service | `{{ cat.service }}.service`, runs as `{{ cat.user }}` |
 {% for k, v in cat.paths.items() %}
-| {{ path_labels[k] | default(k | capitalize) }} | `{{ v | replace('<version>', art.version) if art.version is defined else v }}` |
+| {{ path_labels[k] | default(k | capitalize) }} | `{{ v | replace('<version>', install_label) if art.version is defined else v }}` |
 {% endfor %}
 {% set listening = cat.ports | rejectattr('allowed', 'equalto', 'not used') | rejectattr('documented_only', 'defined') | list %}
 | Listens on | {{ listening | map(attribute='port') | zip(listening | map(attribute='proto')) | map('join', '/') | join(', ') | default('nothing', true) }} |
@@ -858,11 +863,20 @@ Start order after a reboot is handled by systemd{% if has.mm and has.pg %}; Matt
 {% if has.mm %}
 ### Upgrade Mattermost
 
+{% if mattermost_tarball | length > 0 %}
+Mattermost follows `mattermost_tarball`: a re-run reinstalls it whenever the file there changes,
+even when the version number doesn't. To move to another build:
+{% else %}
 Re-runs keep the installed version{{ ' even though the channel is ' ~ mattermost_version_channel if mattermost_version_channel != 'pinned' else '' }}. To upgrade:
+{% endif %}
 
 1. Take a file backup of the uploaded files{{ ' in `' ~ mattermost_data_dir ~ '`' if mattermost_file_driver == 'local' else '' }}.
+{% if mattermost_tarball | length > 0 %}
+2. Replace `{{ mattermost_tarball }}` with the new build{{ ' and update `mattermost_sha256` on every app server' if mattermost_sha256 | length > 0 else '' }}, then re-run. To go back to releases, clear `mattermost_tarball` and pin a release no older than the build.
+{% else %}
 2. Run `./install.sh --answers ... --upgrade` to move to the newest release on the channel, or pin a newer `mattermost_version` and re-run.
-3. Mattermost stops, the database is dumped to `{{ mattermost_backup_dir }}` with a copy of the config, read through mmctl before the stop{{ '' if mattermost_upgrade_backup | bool else ' (switched off here: `mattermost_upgrade_backup` is false, so take your own first)' }}, the new version unpacks to `{{ mattermost_install_root }}/mattermost-<version>`, the symlink moves and Mattermost starts. The old directory stays put.
+{% endif %}
+3. Mattermost stops, the database is dumped to `{{ mattermost_backup_dir }}` with a copy of the config, read through mmctl before the stop{{ '' if mattermost_upgrade_backup | bool else ' (switched off here: `mattermost_upgrade_backup` is false, so take your own first)' }}, the new {{ 'build' if mattermost_tarball | length > 0 else 'version' }} unpacks to `{{ mattermost_install_root }}/mattermost-<version>{{ '-<first 8 hex of its SHA-256>' if mattermost_tarball | length > 0 else '' }}`, the symlink moves and Mattermost starts. The old directory stays put.
 
 The installer refuses to install an older version than the one running. Database migrations only
 go forwards, so rolling back means restoring the dump from step 3 (`pg_restore --clean`), then
@@ -884,7 +898,7 @@ When the certificate is ready, set `tls_mode: provided` with `tls_cert_file` and
 ## Appendix A: artifacts
 
 {% if mmd_artifacts | default({}) %}
-Source: {{ {'online': 'vendor downloads', 'bundle': 'offline bundle at ' ~ artifact_source, 'directory': 'hand-filled directory at ' ~ artifact_source}[mmd_artifact_mode | default('online')] | default(mmd_artifact_mode) }}.
+Source: {{ {'online': 'vendor downloads', 'bundle': 'offline bundle at ' ~ artifact_source, 'directory': 'hand-filled directory at ' ~ artifact_source, 'tarball': 'mattermost_tarball only'}[mmd_artifact_mode | default('online')] | default(mmd_artifact_mode) }}.
 
 | Artifact | Version | SHA-256 | Signature |
 |---|---|---|---|

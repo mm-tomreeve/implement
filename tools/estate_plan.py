@@ -37,6 +37,7 @@ import base64
 import gzip
 import ipaddress
 import os
+import re
 import secrets
 import string
 import subprocess
@@ -160,6 +161,12 @@ def plan_problems(plan):
         problems.append("mattermost_version_channel should be latest-esr, latest-stable or pinned.")
     elif channel == "pinned" and not plan.get("mattermost_version"):
         problems.append("mattermost_version_channel is pinned, so mattermost_version is needed.")
+    tarball = plan.get("mattermost_tarball")
+    sha256 = plan.get("mattermost_sha256")
+    if tarball and not (isinstance(tarball, str) and tarball.startswith("/")):
+        problems.append("mattermost_tarball should be an absolute path, the same on every app server.")
+    if sha256 and not re.match(r"^[0-9a-fA-F]{64}$", str(sha256)):
+        problems.append("mattermost_sha256 should be a SHA-256 in hex (64 characters), as sha256sum prints it.")
     nodes = plan.get("nodes")
     if not isinstance(nodes, list) or not nodes:
         problems.append("nodes should be a non-empty list of servers.")
@@ -193,6 +200,13 @@ def plan_problems(plan):
             problems.append("%s follows %s, which isn't a node in this plan." % (node["name"], target))
     if db_nodes and all(n.get("primary") for n in db_nodes):
         problems.append("Every database node is a read replica. One of them has to be the primary.")
+
+    # Every app server in a cluster has to run the same build. With a release the
+    # version says so; with a local build only the checksum does.
+    app_nodes = [n for n in nodes if isinstance(n, dict) and "mattermost" in expand_components(n.get("profiles"))]
+    if tarball and len(app_nodes) > 1 and not sha256:
+        problems.append("mattermost_tarball is set and this plan has %d app servers, so mattermost_sha256 is "
+                        "needed too: it makes sure they all run the same build." % len(app_nodes))
     return problems
 
 
@@ -542,6 +556,15 @@ def derive_answers(plan, node_name, estate_secrets=None):
             out["mattermost_version_channel"] = plan["mattermost_version_channel"]
             if plan["mattermost_version_channel"] == "pinned":
                 out["mattermost_version"] = str(plan["mattermost_version"])
+        if plan.get("mattermost_tarball"):
+            out["mattermost_tarball"] = plan["mattermost_tarball"]
+            if plan.get("mattermost_version"):
+                out["mattermost_version"] = str(plan["mattermost_version"])
+            followups.append("Copy the Mattermost build to %s on this server before installing%s."
+                             % (plan["mattermost_tarball"],
+                                ", and on every other app server" if len(app_nodes) > 1 else ""))
+        if plan.get("mattermost_sha256"):
+            out["mattermost_sha256"] = str(plan["mattermost_sha256"]).lower()
         # More than one app server: each lists the others, which turns clustering on and
         # opens the gossip port to them. It needs the licence, which a plan never carries.
         peers = [n["address"] for n in app_nodes if n["name"] != node_name]

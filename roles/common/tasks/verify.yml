@@ -74,10 +74,13 @@
         severity: warning
         ok: "{{ _full | length == 0 }}"
         detail: "{{ _v_disk.stdout_lines | default([]) | map('regex_replace', '^(\\S+) (\\d+)$', '\\1 \\2%') | join(', ') }}"
+      # A build from mattermost_tarball has nothing to check against unless
+      # mattermost_sha256 is set. It was asked for, and the report says it is unsigned.
       - component: host
         name: Artifacts verified before install
         ok: >-
           {{ mmd_artifacts | default({}) | dict2items | map(attribute='value')
-             | selectattr('checksum_verified', 'equalto', false) | selectattr('signature', 'ne', 'verified') | list | length == 0 }}
+             | selectattr('checksum_verified', 'equalto', false) | selectattr('signature', 'ne', 'verified')
+             | selectattr('signature', 'ne', 'not checked (local build)') | list | length == 0 }}
         detail: >-
           {%- set parts = [] -%}{%- for n, a in (mmd_artifacts | default({})).items() -%}{%- set _ = parts.append(n ~ ' ' ~ a.version ~ ' (' ~ ('checksum ok' if a.checksum_verified else 'no checksum') ~ ', signature ' ~ a.signature ~ ')') -%}{%- endfor -%}{{ parts | join('; ') if parts else 'no downloaded artifacts on this server' }}

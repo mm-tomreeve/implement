@@ -8,6 +8,7 @@
     tls_mode: "{{ case.vars.tls_mode | default('later') }}"
     mattermost_license_file: "{{ case.vars.mattermost_license_file | default('') }}"
     mattermost_opensearch_ca_file: "{{ case.vars.mattermost_opensearch_ca_file | default('') }}"
+    mattermost_tarball: "{{ case.vars.mattermost_tarball | default('') }}"
     tls_cert_file: "{{ case.vars.tls_cert_file | default('') }}"
     tls_key_file: "{{ case.vars.tls_key_file | default('') }}"
     tls_chain_file: "{{ case.vars.tls_chain_file | default('') }}"

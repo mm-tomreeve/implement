@@ -1,0 +1,191 @@
+---
+# Mattermost from mattermost_tarball, a build someone made themselves (from source,
+# for example). Nothing vouches for it the way Mattermost's signature vouches for a
+# release, so record exactly which file it was, check it against mattermost_sha256
+# when that is set, and refuse the mistakes we can see: the wrong layout, the wrong
+# edition. main.yml refuses a version older than the one installed, as for a release.
+#
+# The build installs to install_name, mattermost-<version>-<first 8 hex of its
+# SHA-256>, so a rebuild with the same version number still lands in a new
+# directory and moves the symlink, and the same file twice changes nothing.
+- name: Look at the Mattermost tarball
+  ansible.builtin.stat:
+    path: "{{ mattermost_tarball }}"
+    follow: true
+    checksum_algorithm: sha256
+  register: _tb_stat
+
+- name: Stop if the Mattermost tarball isn't there
+  ansible.builtin.assert:
+    that: _tb_stat.stat.isreg | default(false)
+    fail_msg: mattermost_tarball is {{ mattermost_tarball }}, but there's no file there.
+    quiet: true
+
+- name: Check it is the build mattermost_sha256 names
+  ansible.builtin.assert:
+    that: mattermost_sha256 | length == 0 or mattermost_sha256 | lower == _tb_stat.stat.checksum
+    fail_msg: >-
+      {{ mattermost_tarball }} has SHA-256 {{ _tb_stat.stat.checksum }}, but mattermost_sha256 is
+      {{ mattermost_sha256 | lower }}. Copy the right build there, or update mattermost_sha256 on every app server.
+    quiet: true
+
+- name: Make somewhere temporary to look inside the tarball
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: -mmd-tarball
+  register: _tb_tmp
+  changed_when: false
+  check_mode: false
+
+# A release has mattermost/bin/mattermost, and an Enterprise build also carries
+# ENTERPRISE-EDITION-LICENSE.txt (Mattermost's build copies it in only when it
+# builds the enterprise code). One pass over the file takes out just those two;
+# tar exits non-zero (GNU 2, bsdtar 1) when one of them isn't there.
+- name: Ask the build what it is
+  block:
+    - name: Take out the server binary and the Enterprise licence
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -xzf
+          - "{{ mattermost_tarball }}"
+          - -C
+          - "{{ _tb_tmp.path }}"
+          - mattermost/bin/mattermost
+          - mattermost/ENTERPRISE-EDITION-LICENSE.txt
+      register: _tb_extract
+      changed_when: false
+      failed_when: _tb_extract.rc not in [0, 1, 2]
+      check_mode: false
+
+    - name: See which of them were there
+      ansible.builtin.stat:
+        path: "{{ _tb_tmp.path }}/mattermost/{{ item }}"
+        get_checksum: false
+      loop: [bin/mattermost, ENTERPRISE-EDITION-LICENSE.txt]
+      register: _tb_found
+
+    - name: Stop if the tarball isn't laid out like a release
+      ansible.builtin.assert:
+        that: _tb_found.results[0].stat.exists
+        fail_msg: >-
+          {{ mattermost_tarball }} has no mattermost/bin/mattermost ({{ _tb_extract.stderr | trim | truncate(200) }}),
+          so it isn't laid out like a Mattermost release. Build it with make package-linux-amd64 (or -arm64)
+          and use the .tar.gz it leaves in dist/.
+        quiet: true
+
+    # Prints the version and build details and exits, without reading a config or
+    # touching a database.
+    - name: Run mattermost version
+      ansible.builtin.command:
+        argv: ["{{ _tb_tmp.path }}/mattermost/bin/mattermost", version]
+        chdir: "{{ _tb_tmp.path }}"
+      register: _tb_version
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Note the edition
+      ansible.builtin.set_fact:
+        _tb_enterprise: "{{ _tb_found.results[1].stat.exists }}"
+  always:
+    - name: Remove the temporary copy
+      ansible.builtin.file:
+        path: "{{ _tb_tmp.path }}"
+        state: absent
+      changed_when: false
+      check_mode: false
+
+- name: Read the version and build details
+  ansible.builtin.set_fact:
+    _tb_info: >-
+      {%- set out = {} -%}
+      {%- for line in _tb_version.stdout_lines | default([]) if ': ' in line -%}
+      {%-   set _ = out.update({line.split(': ', 1)[0] | trim: line.split(': ', 1)[1] | trim}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Settle the version
+  ansible.builtin.set_fact:
+    _tb_reported: "{{ _tb_info['Version'] | default('') }}"
+    _tb_version_final: "{{ mattermost_version if mattermost_version | length > 0 else _tb_info['Version'] | default('') }}"
+
+- name: Stop if the version can't be worked out
+  ansible.builtin.assert:
+    that: _tb_version_final | length > 0
+    fail_msg: >-
+      Couldn't ask {{ mattermost_tarball }} for its version: bin/mattermost version exited {{ _tb_version.rc }}.
+      {{ _tb_version.stderr | trim | truncate(300) }} If fapolicyd or a noexec /tmp stopped it running, or it
+      printed no version, set mattermost_version to the version the build is, e.g. 12.2.0.
+    quiet: true
+
+- name: Stop if mattermost_version and the build disagree
+  ansible.builtin.assert:
+    that: _tb_reported | length == 0 or mattermost_version | length == 0 or _tb_reported == mattermost_version
+    fail_msg: >-
+      mattermost_version is {{ mattermost_version }}, but {{ mattermost_tarball }} says it is {{ _tb_reported }}.
+      Leave mattermost_version blank to use what the build says.
+    quiet: true
+
+- name: Stop if the version isn't a plain X.Y.Z
+  ansible.builtin.assert:
+    that: _tb_version_final is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+    fail_msg: >-
+      {{ mattermost_tarball }} is version {{ _tb_version_final }}. The install path and upgrade checks need a
+      plain X.Y.Z such as 12.2.0; set mattermost_version to one.
+    quiet: true
+
+# Clustering, Enterprise search and the rest need the Enterprise build. Mattermost
+# makes a Team build without saying so when the enterprise repo isn't checked out
+# next to the server repo, and a cluster built from it never forms.
+- name: Stop if the build is Team Edition but Enterprise was asked for
+  ansible.builtin.assert:
+    that: mattermost_edition != 'enterprise' or _tb_enterprise | bool
+    fail_msg: >-
+      mattermost_edition is enterprise, but {{ mattermost_tarball }} is a Team Edition build (it has no
+      ENTERPRISE-EDITION-LICENSE.txt). Build it with the enterprise repo checked out next to the mattermost
+      repo, or set mattermost_edition: team.
+    quiet: true
+
+- name: Note an Enterprise build where Team was asked for
+  ansible.builtin.set_fact:
+    mmd_artifact_warnings: >-
+      {{ mmd_artifact_warnings | default([]) + [mattermost_tarball ~ ' is an Enterprise build, but mattermost_edition is team. '
+         ~ 'It runs as Team Edition until a licence is added.'] }}
+  when:
+    - mattermost_edition == 'team'
+    - _tb_enterprise | bool
+
+- name: Say the build is Enterprise
+  ansible.builtin.debug:
+    msg: "{{ mmd_artifact_warnings | last }}"
+  when:
+    - mattermost_edition == 'team'
+    - _tb_enterprise | bool
+
+- name: Record the build
+  ansible.builtin.set_fact:
+    mmd_artifact_mode: "{{ mmd_artifact_mode | default('tarball') }}"
+    mmd_artifacts: >-
+      {{ mmd_artifacts | combine({'mattermost': {
+           'source': 'tarball',
+           'version': _tb_version_final,
+           'install_name': 'mattermost-' ~ _tb_version_final ~ '-' ~ _tb_stat.stat.checksum[:8],
+           'edition': mattermost_edition,
+           'filename': mattermost_tarball | basename,
+           'path': mattermost_tarball,
+           'sha256': _tb_stat.stat.checksum,
+           'checksum_verified': mattermost_sha256 | length > 0,
+           'checksum_source': 'mattermost_sha256 in the answer file' if mattermost_sha256 | length > 0 else '',
+           'signature': 'not checked (local build)',
+           'build_hash': _tb_info['Build Hash'] | default(''),
+           'build_date': _tb_info['Build Date'] | default(''),
+           'build_number': _tb_info['Build Number'] | default(''),
+         }}) }}
+
+- name: Say which build this is
+  ansible.builtin.debug:
+    msg: >-
+      Mattermost {{ _tb_version_final }} from {{ mattermost_tarball }}, SHA-256 {{ _tb_stat.stat.checksum }}
+      ({{ 'checked against mattermost_sha256' if mattermost_sha256 | length > 0 else 'recorded, not checked' }};
+      no signature), build hash {{ _tb_info['Build Hash'] | default('unknown') }}.
