@@ -38,7 +38,13 @@ licence: enterprise                  # enterprise | professional | team
 mattermost_edition: enterprise       # enterprise | team
 mattermost_site_url: https://chat.acme.example
 mattermost_version_channel: latest-esr   # latest-esr | latest-stable | pinned
-# mattermost_version: 11.7.14            # only with pinned
+# mattermost_version: 11.7.14            # only with pinned, or to check a local build
+# A local build instead of a release, to test unreleased changes. The wizard doesn't
+# set these; add them by hand. Copy the tarball to the same path on every app server.
+# With more than one app server mattermost_sha256 is required, so they all run the
+# same build. See README's "Installing a build from source".
+# mattermost_tarball: /root/mattermost-enterprise-linux-amd64.tar.gz
+# mattermost_sha256: <sha256sum of that file>
 tls_mode: provided                   # later | provided (never the certificate itself)
 file_storage: local                  # local | nfs | amazons3
 

@@ -469,6 +469,19 @@ mmd_dependency_checks:
   - component: mattermost
     ok: "{{ mattermost_version_channel != 'pinned' or mattermost_version | length > 0 }}"
     message: mattermost_version_channel is pinned but mattermost_version is empty.
+  - component: mattermost
+    ok: "{{ mattermost_tarball | length == 0 or mattermost_tarball is match('^/') }}"
+    message: mattermost_tarball must be an absolute path on this server, e.g. /root/mattermost-enterprise-linux-amd64.tar.gz.
+  - component: mattermost
+    ok: "{{ mattermost_sha256 | length == 0 or mattermost_sha256 is match('^[0-9a-fA-F]{64}$') }}"
+    message: mattermost_sha256 must be a SHA-256 in hex (64 characters), as sha256sum prints it.
+  # Every app server in a cluster has to run the same build. With a release the
+  # version says so; with a local build only the checksum does.
+  - component: mattermost
+    ok: "{{ mattermost_tarball | length == 0 or mattermost_cluster_peers | length == 0 or mattermost_sha256 | length > 0 }}"
+    message: >-
+      mattermost_tarball is set on a clustered app server, so mattermost_sha256 is needed too. Set it to the
+      tarball's sha256sum on every app server, so they all run the same build.
 
 # Colocation advice. These never block a deployment. They show in the wrapper
 # summary, in the Ansible output and in the Risks section of the report.

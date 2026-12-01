@@ -36,7 +36,10 @@ artifact_allow_unverified: false
 mattermost_edition: enterprise            # enterprise | team
 mattermost_version_channel: latest-stable # latest-stable | latest-esr | pinned
 mattermost_version: ""                    # required when the channel is pinned
-mattermost_sha256: ""                     # optional extra check for a pinned build
+mattermost_sha256: ""                     # optional extra check for a pinned build or mattermost_tarball
+# Install Mattermost from this tarball on the server instead of a release, e.g. a build
+# from source. Unsigned; see README "Installing a build from source".
+mattermost_tarball: ""
 # Once Mattermost is installed, re-runs stay on the installed version even when the
 # channel has moved on. Set this (or pass install.sh --upgrade) to move to the newer
 # release. A pinned version that changes is an upgrade on its own. Downgrades are refused.

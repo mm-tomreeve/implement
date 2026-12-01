@@ -64,6 +64,11 @@
           vars:
             mmd_selected: [mattermost]
             mattermost_opensearch_ca_file: "{{ _scratch.path }}/nope.pem"
+        - name: missing Mattermost tarball
+          fails: [mattermost_tarball]
+          vars:
+            mmd_selected: [mattermost]
+            mattermost_tarball: "{{ _scratch.path }}/nope.tar.gz"
         - name: licence path is a directory
           fails: [mattermost_license_file]
           vars:

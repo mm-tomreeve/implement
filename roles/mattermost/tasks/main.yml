@@ -72,7 +72,9 @@
 - name: Back up before upgrading from {{ mmd_mattermost_installed }}
   when:
     - mmd_mattermost_installed | length > 0
-    - mmd_mattermost_installed != mmd_artifacts.mattermost.version
+    # The directory, not the version: a rebuild of the same version can carry new
+    # schema migrations too.
+    - _mm_current.stat.lnk_target | default('') | basename != mattermost_version_dir | basename
     - mattermost_upgrade_backup | bool
   vars:
     _mm_backup_base: "{{ mattermost_backup_dir }}/mattermost-{{ mmd_mattermost_installed }}-{{ mmd_run_id }}"

@@ -63,9 +63,14 @@
          if mattermost_metrics_enable == 'auto' else (mattermost_metrics_enable | bool) }}
     # The version /opt/mattermost points at now, blank on a first install. Re-runs
     # stay on it unless an upgrade was asked for (a changed pin counts as asking).
+    # A build from mattermost_tarball lives in mattermost-<version>-<sha256 prefix>.
     mmd_mattermost_installed: >-
-      {{ (_mm_installed_link.stat.lnk_target | basename | regex_replace('^mattermost-', ''))
+      {{ (_mm_installed_link.stat.lnk_target | basename | regex_replace('^mattermost-', '')
+          | regex_replace('-[0-9a-f]{8}$', ''))
          if ((_mm_installed_link.stat | default({})).islnk | default(false)) else '' }}
+    mmd_mattermost_installed_local: >-
+      {{ ((_mm_installed_link.stat | default({})).islnk | default(false))
+         and _mm_installed_link.stat.lnk_target | basename is match('^mattermost-.+-[0-9a-f]{8}$') }}
     mmd_rtcd_installed: >-
       {{ (_rtcd_installed_link.stat.lnk_target | basename | regex_replace('^rtcd-', ''))
          if ((_rtcd_installed_link.stat | default({})).islnk | default(false)) else '' }}
@@ -153,9 +158,10 @@
 
 - name: Derive the settings that depend on the facts above
   ansible.builtin.set_fact:
+    # A tarball is a pin of its own: the file decides what runs, not the channel.
     mmd_mattermost_hold: >-
       {{ mmd_mattermost_installed | length > 0 and mattermost_version_channel != 'pinned'
-         and not (mattermost_allow_upgrade | bool) }}
+         and mattermost_tarball | length == 0 and not (mattermost_allow_upgrade | bool) }}
     # rtcd has to stay compatible with the Calls plugin, so it doesn't drift either.
     mmd_rtcd_hold: >-
       {{ mmd_rtcd_installed | length > 0 and rtcd_version in ['latest', '']

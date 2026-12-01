@@ -1,0 +1,25 @@
+---
+# Render scenario: two clustered app servers running a local build of Mattermost
+# (mattermost_tarball) instead of a release; this one is app01.
+render_host: app01
+deploy_name: chat-lab
+deploy_profiles: [app]
+mattermost_site_url: https://chat.example.com
+mattermost_license_file: /root/mattermost.mattermost-license
+mattermost_db_host: db01.example.internal
+mattermost_db_password: from-db01
+mattermost_proxy_sources: [10.10.1.5]
+mattermost_cluster_peers: [10.10.1.13]
+mattermost_file_driver: amazons3
+mattermost_s3_endpoint: s3.example.internal:9000
+mattermost_s3_bucket: mattermost-lab
+mattermost_tarball: /root/mattermost-enterprise-linux-amd64.tar.gz
+mattermost_sha256: cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+tls_mode: later
+render_expect_selected: [mattermost, nginx]
+render_expect_in_report:
+  - "\\| Source \\| `/root/mattermost-enterprise-linux-amd64\\.tar\\.gz` \\(mattermost_tarball\\), unsigned \\|"
+  - "\\| Version \\| 12\\.2\\.0 \\(local build\\)"
+  - "/opt/mattermost-12\\.2\\.0-cdcdcdcd"
+  - "a build nobody has signed"
+  - "Mattermost follows `mattermost_tarball`"

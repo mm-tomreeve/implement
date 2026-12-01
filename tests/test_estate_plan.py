@@ -233,6 +233,58 @@ class DeriveSplitEstate(unittest.TestCase):
                 self.assertEqual(answer_problems(f.name, DEFAULTS), [])
 
 
+class MattermostTarball(unittest.TestCase):
+    """A local build (mattermost_tarball) instead of a release, on one or two app servers."""
+
+    SHA = "0123456789abcdef" * 4
+
+    def plan(self, app_servers=1, **extra):
+        plan = copy.deepcopy(SPLIT_ESTATE)
+        plan["nodes"] += [{"name": "app%02d" % i, "address": "10.10.1.%d" % (20 + i), "profiles": ["app"]}
+                          for i in range(2, app_servers + 1)]
+        plan.update(extra)
+        return plan
+
+    def test_app_server_gets_the_tarball_and_a_followup(self):
+        plan = self.plan(mattermost_tarball="/root/mm.tar.gz", mattermost_version="12.2.0")
+        self.assertEqual(ep.plan_problems(plan), [])
+        answers, followups, _notes = ep.derive_answers(plan, "app01")
+        self.assertEqual(answers["mattermost_tarball"], "/root/mm.tar.gz")
+        self.assertEqual(answers["mattermost_version"], "12.2.0")
+        self.assertTrue(any("/root/mm.tar.gz" in f for f in followups))
+
+    def test_other_servers_do_not_get_it(self):
+        plan = self.plan(mattermost_tarball="/root/mm.tar.gz")
+        answers, followups, _notes = ep.derive_answers(plan, "db01")
+        self.assertNotIn("mattermost_tarball", answers)
+        self.assertFalse(any("/root/mm.tar.gz" in f for f in followups))
+
+    def test_a_cluster_needs_the_checksum(self):
+        problems = ep.plan_problems(self.plan(app_servers=2, mattermost_tarball="/root/mm.tar.gz"))
+        self.assertTrue(any("mattermost_sha256" in p for p in problems), problems)
+
+    def test_a_cluster_with_the_checksum_passes_it_to_every_app_server(self):
+        plan = self.plan(app_servers=2, mattermost_tarball="/root/mm.tar.gz", mattermost_sha256=self.SHA.upper())
+        self.assertEqual(ep.plan_problems(plan), [])
+        for name in ("app01", "app02"):
+            answers, followups, _notes = ep.derive_answers(plan, name)
+            self.assertEqual(answers["mattermost_sha256"], self.SHA)
+            self.assertTrue(any("every other app server" in f for f in followups))
+
+    def test_bad_values_are_refused(self):
+        problems = ep.plan_problems(self.plan(mattermost_tarball="mm.tar.gz", mattermost_sha256="abc"))
+        self.assertTrue(any("absolute path" in p for p in problems), problems)
+        self.assertTrue(any("64 characters" in p for p in problems), problems)
+
+    def test_derived_answers_pass_answer_problems(self):
+        plan = self.plan(app_servers=2, mattermost_tarball="/root/mm.tar.gz", mattermost_sha256=self.SHA)
+        answers, _followups, _notes = ep.derive_answers(plan, "app01")
+        with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+            f.write("---\n" + yaml.safe_dump(answers, sort_keys=False))
+        self.addCleanup(os.remove, f.name)
+        self.assertEqual(answer_problems(f.name, DEFAULTS), [])
+
+
 class DeriveReadReplica(unittest.TestCase):
     """README.md's "Example: a database with a read replica"."""
 

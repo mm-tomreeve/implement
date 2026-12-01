@@ -2,6 +2,7 @@
 - name: Work out whether this server needs any downloads
   ansible.builtin.set_fact:
     _artifacts_needed: "{{ mmd_selected | intersect(artifacts_tarball_components) }}"
+    _art_from_tarball: "{{ mattermost_tarball | length > 0 and 'mattermost' in mmd_selected }}"
     mmd_artifacts: {}
 
 # An installed Mattermost (or rtcd tracking latest) stays where it is unless an
@@ -38,11 +39,31 @@
     - _saved.version | default('') == item.value
     - item.key != 'mattermost' or _saved.edition | default('enterprise') == mattermost_edition
     - _saved.signature | default('') != 'FAILED'
-    - _saved.checksum_verified | default(false) | bool or _saved.signature | default('') == 'verified'
+    - >-
+      _saved.checksum_verified | default(false) | bool or _saved.signature | default('') == 'verified'
+      or _saved.source | default('') == 'tarball'
 
 - name: Work out what still has to be resolved
   ansible.builtin.set_fact:
-    _artifacts_to_resolve: "{{ _artifacts_needed | difference(mmd_artifacts.keys() | list) }}"
+    _artifacts_to_resolve: >-
+      {{ _artifacts_needed | difference(mmd_artifacts.keys() | list)
+         | difference(['mattermost'] if _art_from_tarball | bool else []) }}
+
+# Holding a local build needs its saved record: the version alone would name a
+# release, and resolving that would swap the build for it (or fail, if that
+# version isn't released yet), without --upgrade.
+- name: Stop if the installed local build can't be kept
+  ansible.builtin.assert:
+    that: "'mattermost' in mmd_artifacts"
+    fail_msg: >-
+      {{ mattermost_dir }} points at a local build of Mattermost {{ mmd_mattermost_installed }}, but
+      mattermost_tarball is empty and {{ deploy_state_dir }}/deployment.json has no record of that build to keep.
+      Set mattermost_tarball to the build again, or move to a release with --upgrade (or pin one no older than
+      {{ mmd_mattermost_installed }}).
+    quiet: true
+  when:
+    - "'mattermost' in _art_held"
+    - mmd_mattermost_installed_local | bool
 
 - name: Stop when offline and no artifact source is set
   ansible.builtin.assert:
@@ -103,20 +124,6 @@
         mmd_artifact_mode: "{{ (_resolved.stdout | from_json).mode }}"
         mmd_artifact_warnings: "{{ (_resolved.stdout | from_json).warnings }}"
 
-    - name: Refuse to downgrade Mattermost
-      ansible.builtin.assert:
-        that: _resolved_artifacts.mattermost.version is version(mmd_mattermost_installed, '>=')
-        fail_msg: >-
-          Mattermost {{ mmd_mattermost_installed }} is installed, but this run would install the older
-          {{ _resolved_artifacts.mattermost.version }} ({{ mattermost_version_channel }}). Its database has
-          already been migrated forwards, so an older server can't use it. Pin
-          {{ mmd_mattermost_installed }} or newer. To really go back, restore the database backup taken
-          before the upgrade, then point {{ mattermost_dir }} at the old version by hand.
-        quiet: true
-      when:
-        - "'mattermost' in _resolved_artifacts"
-        - mmd_mattermost_installed | length > 0
-
     - name: Show resolver warnings
       ansible.builtin.debug:
         msg: "{{ item }}"
@@ -128,6 +135,27 @@
       loop_control:
         loop_var: _art_item
         label: "{{ _art_item.key }} {{ _art_item.value.version }}"
+
+- name: Take Mattermost from mattermost_tarball
+  ansible.builtin.include_tasks: tarball.yml
+  when: _art_from_tarball | bool
+
+# One check for a release and a tarball alike, after both are resolved: a tarball's
+# version is only known once it has been opened. The plan already warns about an
+# older pin (validate.yml), so a refused release has at most cost a download.
+- name: Refuse to downgrade Mattermost
+  ansible.builtin.assert:
+    that: mmd_artifacts.mattermost.version is version(mmd_mattermost_installed, '>=')
+    fail_msg: >-
+      Mattermost {{ mmd_mattermost_installed }} is installed, but this run would install the older
+      {{ mmd_artifacts.mattermost.version }} ({{ mattermost_tarball if _art_from_tarball | bool else mattermost_version_channel }}).
+      Its database has already been migrated forwards, so an older server can't use it. Install
+      {{ mmd_mattermost_installed }} or newer. To really go back, restore the database backup taken
+      before the upgrade, then point {{ mattermost_dir }} at the old version by hand.
+    quiet: true
+  when:
+    - "'mattermost' in mmd_artifacts"
+    - mmd_mattermost_installed | length > 0
 
 - name: Note which installed versions were kept
   ansible.builtin.set_fact:

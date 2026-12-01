@@ -72,6 +72,21 @@
         mmd_deploy_failed: "{{ render_failed | default(false) }}"
         mmd_deploy_error: "Unpack Mattermost: example failure"
 
+    # What roles/artifacts/tasks/tarball.yml records for a local build.
+    - name: Fake a local Mattermost build when the scenario uses one
+      ansible.builtin.set_fact:
+        mmd_artifacts: >-
+          {{ mmd_artifacts | combine({'mattermost': {
+               'source': 'tarball', 'version': '12.2.0', 'install_name': 'mattermost-12.2.0-cdcdcdcd',
+               'edition': 'enterprise', 'filename': mattermost_tarball | basename, 'path': mattermost_tarball,
+               'sha256': 'cd' * 32, 'checksum_verified': true, 'checksum_source': 'mattermost_sha256 in the answer file',
+               'signature': 'not checked (local build)', 'build_hash': '0123456789abcdef0123456789abcdef01234567',
+               'build_date': 'Tue Dec  1 10:00:00 UTC 2026', 'build_number': 'dev'}}) }}
+        mmd_versions: "{{ mmd_versions | combine({'mattermost': '12.2.0'}) }}"
+      when:
+        - mattermost_tarball | length > 0
+        - "'mattermost' in mmd_selected"
+
     - name: Build the alert and dashboard summary when Grafana is here
       ansible.builtin.include_role:
         name: grafana
@@ -92,6 +107,15 @@
         src: "{{ mmd_report_path }}"
         dest: "{{ render_out }}/{{ render_name }}.md"
         mode: "0644"
+
+    - name: Check the report says what the scenario expects
+      ansible.builtin.assert:
+        that: _report is search(item)
+        fail_msg: "{{ render_name }}.md doesn't match {{ item }}"
+        quiet: true
+      loop: "{{ render_expect_in_report | default([]) }}"
+      vars:
+        _report: "{{ lookup('ansible.builtin.file', render_out ~ '/' ~ render_name ~ '.md') }}"
 
     - name: Render the Mattermost unit and check where it gets its config from
       when: "'mattermost' in mmd_selected"
