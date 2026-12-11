@@ -1,6 +1,10 @@
 ---
 mattermost_local_socket: /var/tmp/mattermost_local.socket
-mattermost_version_dir: "{{ mattermost_install_root }}/mattermost-{{ mmd_artifacts.mattermost.version }}"
+# A build from mattermost_tarball names its own directory (install_name), so a rebuild
+# with the same version number installs next to the one it replaces.
+mattermost_version_dir: >-
+  {{ mattermost_install_root }}/{{ mmd_artifacts.mattermost.install_name
+     | default('mattermost-' ~ mmd_artifacts.mattermost.version) }}
 # Mattermost reads ElasticsearchSettings.CA through its file store (local dir or S3),
 # so we trust the search CA at the OS level instead and leave that setting empty.
 mattermost_opensearch_ca_dest: /etc/pki/ca-trust/source/anchors/mattermost-parthenon-opensearch.pem

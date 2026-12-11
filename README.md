@@ -837,8 +837,51 @@ stays in `/var/cache/mattermost-parthenon` for you to look at.
 | Mattermost | GPG signature with Mattermost's key (`A1B31D46F0F3A10B02CF2D44F8F2C31744774B28`), plus the SHA-256 from the version archive |
 | OpenSearch and its ICU plugin | GPG signature with OpenSearch's key (`C5B7498965EFD1C2924BA9D539D319879310D3FC`), plus the vendor's SHA-512 |
 | Everything else | The vendor's published SHA-256 |
+| Mattermost from `mattermost_tarball` | Nothing signs it: `mattermost_sha256` when set, otherwise its SHA-256 is only recorded. See [Installing a build from source](#installing-a-build-from-source) |
 
 The keys are held in this repo. We never trust a key that came from the download source.
+
+### Installing a build from source
+
+To try an unreleased Mattermost, for example `master` on a lab cluster, build a linux tarball and
+point `mattermost_tarball` at it. Everything else still comes from the usual place.
+
+```bash
+# In mattermost/server, with the enterprise repo checked out next to the mattermost repo for an
+# Enterprise build (or point BUILD_ENTERPRISE_DIR=/path/to/enterprise at it)
+make build-linux-amd64 build-client package-linux-amd64   # -arm64 for arm64 servers
+# leaves dist/mattermost-enterprise-linux-amd64.tar.gz
+
+# Built on a Mac, that tarball keeps all but the binaries under ../mattermost/, which
+# GNU tar won't unpack. Repack it into the release layout first:
+mkdir repack && tar -xzf dist/mattermost-enterprise-linux-amd64.tar.gz -C repack -s ',^\.\./,,'
+COPYFILE_DISABLE=1 tar --no-xattrs -C repack -czf mattermost-enterprise-linux-amd64.tar.gz mattermost
+```
+
+```yaml
+mattermost_tarball: /root/mattermost-enterprise-linux-amd64.tar.gz   # on this server
+mattermost_sha256: ""      # optional here; required with more than one app server
+mattermost_version: ""     # optional: read from the build with bin/mattermost version
+```
+
+- The tarball has to hold a top-level `mattermost/` directory, like a release.
+- It isn't signed, so the GPG check is skipped for it even with `artifact_require_signature: true`.
+  Its SHA-256 is checked against `mattermost_sha256` when that's set, and the plan, the report and
+  Appendix A all say the build is unsigned and where it came from.
+- The version comes from running `bin/mattermost version` on the build, unless `mattermost_version`
+  is set (then the two have to agree). If fapolicyd stops the binary running, set
+  `mattermost_version`. `mattermost_version_channel` is ignored.
+- With `mattermost_edition: enterprise` the build must be an Enterprise one. Without the
+  enterprise repo next to the server repo, `make` quietly builds Team Edition
+  (`mattermost-team-linux-amd64.tar.gz`), which can't cluster, so the install stops.
+- The build unpacks to `/opt/mattermost-<version>-<first 8 hex of its SHA-256>`. Re-running with
+  the same file changes nothing. Re-running with a rebuilt file, even one with the same version,
+  takes the usual upgrade path: Mattermost stops, its database is dumped, the new build unpacks
+  next to the old one and the symlink moves. An older version than the one installed is still
+  refused, but an earlier build of the same version isn't caught, so restore its dump instead.
+- In an estate plan, add `mattermost_tarball` (and, with several app servers, `mattermost_sha256`)
+  by hand and copy the file to the same path on every app server. See
+  [estate.example.yml](estate.example.yml).
 
 ## Versions we deploy
 
@@ -890,7 +933,8 @@ Mattermost is handled more carefully, because its database migrations only go fo
 - Once it's installed, re-runs stay on the installed version even when `latest-stable` or
   `latest-esr` has moved on. The plan says so. Pass `--upgrade` (or set
   `mattermost_allow_upgrade: true`) to move to the newest release. Changing a pinned
-  `mattermost_version` is an upgrade by itself. rtcd on `latest` is held the same way.
+  `mattermost_version` is an upgrade by itself, and so is a changed `mattermost_tarball` file.
+  rtcd on `latest` is held the same way.
 - Before an upgrade, Mattermost is stopped and its database dumped with `pg_dump -Fc` to
   `/var/lib/mattermost-parthenon/backups`, next to a copy of the config, read through `mmctl` before
   Mattermost stops. On an app server with a

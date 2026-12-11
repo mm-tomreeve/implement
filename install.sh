@@ -1961,7 +1961,10 @@ if "nginx" in plan["components"]:
     row("TLS", "certificate from the answer file" if plan["tls_mode"] == "provided"
         else f"{yel}not yet{off} (HTTP only until you add a certificate)")
 row("Artifacts", plan["artifact_source"] or ("vendor downloads" if plan["online"] else f"{red}none configured{off}"))
-if plan.get("mattermost_installed"):
+if plan.get("mattermost_tarball"):
+    row("Mattermost", f"{yel}local build {plan['mattermost_tarball']}{off} "
+                      f"{dim}(unsigned; reinstalled whenever the file changes){off}")
+elif plan.get("mattermost_installed"):
     if plan["mattermost_hold"]:
         row("Mattermost", f"{plan['mattermost_installed']} installed; staying on it "
                           f"{dim}(--upgrade moves to the newest {plan['mattermost_channel']}){off}")

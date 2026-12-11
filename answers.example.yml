@@ -52,7 +52,10 @@ mattermost_edition: enterprise          # enterprise | team
 # features monthly. pinned installs exactly mattermost_version.
 mattermost_version_channel: latest-esr
 mattermost_version: ""                  # e.g. 11.7.14 when pinned
-mattermost_sha256: ""                   # optional extra check for a pinned build
+mattermost_sha256: ""                   # optional extra check for a pinned build or mattermost_tarball
+# Test an unreleased build: the path on this server to a tarball laid out like a
+# release, e.g. from make package-linux-amd64. Not signed, so use it for labs only.
+mattermost_tarball: ""
 # Re-runs keep an installed Mattermost on its version even when the channel moves on.
 # Set this (or pass install.sh --upgrade) to take the newer release. Changing a pinned
 # version is an upgrade by itself. Older versions are always refused.
