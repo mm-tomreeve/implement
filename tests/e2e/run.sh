@@ -6,6 +6,9 @@
 #   tests/e2e/run.sh                 AlmaLinux 9
 #   IMAGE=docker.io/almalinux/10-init tests/e2e/run.sh
 #   KEEP=true tests/e2e/run.sh       leave the containers running afterwards
+#   MATTERMOST_TARBALL=path/to/mattermost-enterprise-linux-arm64.tar.gz tests/e2e/run.sh
+#                                    install that build on app01 instead of a release; match
+#                                    the containers' architecture (arm64 on Apple silicon)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,6 +17,8 @@ IMAGE="${IMAGE:-docker.io/almalinux/9-init}"
 ENGINE="${ENGINE:-$(command -v podman || command -v docker || true)}"
 [[ -n "${ENGINE}" ]] || { echo "Need podman or docker" >&2; exit 1; }
 KEEP="${KEEP:-false}"
+MATTERMOST_TARBALL="${MATTERMOST_TARBALL:-}"
+[[ -z "${MATTERMOST_TARBALL}" || -f "${MATTERMOST_TARBALL}" ]] || { echo "No such file: ${MATTERMOST_TARBALL}" >&2; exit 1; }
 NET=mmd-e2e
 SUBNET=172.30.10.0/24
 OUT="${HERE}/out"
@@ -57,10 +62,20 @@ for s in "${SERVERS[@]}"; do
     in_box "${s}" 'systemctl is-system-running 2>/dev/null | grep -qE "running|degraded"' && break
     sleep 2
   done
+  # chronyd's seccomp filter (-F 2 on RHEL) doesn't load on every container host
+  # (OrbStack on a Mac, for one), and a container can't set the clock anyway.
+  in_box "${s}" "mkdir -p /etc/systemd/system/chronyd.service.d && printf '[Service]\nExecStart=\nExecStart=/usr/sbin/chronyd -x\n' \
+    > /etc/systemd/system/chronyd.service.d/e2e.conf"
   # Each server gets the shared settings plus its own.
   in_box "${s}" "rm -rf /opt/mmd && cp -r /src /opt/mmd && rm -rf /opt/mmd/collections /opt/mmd/tests/*/out \
     && { cat /opt/mmd/tests/e2e/answers/common.yml; grep -v '^---$' /opt/mmd/tests/e2e/answers/${s}.yml; } > /root/answers.yml"
 done
+if [[ -n "${MATTERMOST_TARBALL}" ]]; then
+  tb="/root/$(basename "${MATTERMOST_TARBALL}")"
+  log "app01 installs Mattermost from ${MATTERMOST_TARBALL}"
+  "${ENGINE}" cp "${MATTERMOST_TARBALL}" "$(box app01):${tb}"
+  in_box app01 "echo 'mattermost_tarball: ${tb}' >> /root/answers.yml"
+fi
 
 install() {
   local s="$1" token=()

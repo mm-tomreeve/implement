@@ -37,13 +37,15 @@
   changed_when: false
   check_mode: false
 
-# A release has mattermost/bin/mattermost, and an Enterprise build also carries
-# ENTERPRISE-EDITION-LICENSE.txt (Mattermost's build copies it in only when it
-# builds the enterprise code). One pass over the file takes out just those two;
-# tar exits non-zero (GNU 2, bsdtar 1) when one of them isn't there.
+# A release has mattermost/bin/mattermost and mattermost/config/config.json. Built
+# on a Mac, make's tarball keeps everything but the binaries under ../mattermost/
+# (bsdtar keeps the .. that GNU tar strips), which GNU tar refuses to unpack. The
+# licence file is only a fallback for the edition, for when the binary can't run
+# here; mattermost version says it outright. One pass over the file takes out just
+# those; tar exits non-zero (GNU 2, bsdtar 1) when one of them isn't there.
 - name: Ask the build what it is
   block:
-    - name: Take out the server binary and the Enterprise licence
+    - name: Take out the server binary, its config and the Enterprise licence
       ansible.builtin.command:
         argv:
           - tar
@@ -52,6 +54,7 @@
           - -C
           - "{{ _tb_tmp.path }}"
           - mattermost/bin/mattermost
+          - mattermost/config/config.json
           - mattermost/ENTERPRISE-EDITION-LICENSE.txt
       register: _tb_extract
       changed_when: false
@@ -62,16 +65,20 @@
       ansible.builtin.stat:
         path: "{{ _tb_tmp.path }}/mattermost/{{ item }}"
         get_checksum: false
-      loop: [bin/mattermost, ENTERPRISE-EDITION-LICENSE.txt]
+      loop: [bin/mattermost, config/config.json, ENTERPRISE-EDITION-LICENSE.txt]
       register: _tb_found
 
     - name: Stop if the tarball isn't laid out like a release
       ansible.builtin.assert:
-        that: _tb_found.results[0].stat.exists
+        that: _tb_found.results[0].stat.exists and _tb_found.results[1].stat.exists
         fail_msg: >-
-          {{ mattermost_tarball }} has no mattermost/bin/mattermost ({{ _tb_extract.stderr | trim | truncate(200) }}),
-          so it isn't laid out like a Mattermost release. Build it with make package-linux-amd64 (or -arm64)
-          and use the .tar.gz it leaves in dist/.
+          {% if _tb_found.results[0].stat.exists %}{{ mattermost_tarball }} has the server binary but no
+          mattermost/config/config.json, so the rest is somewhere else: built on a Mac, it is under
+          ../mattermost/. Repack it as the README says under "Installing a build from source".
+          {% else %}{{ mattermost_tarball }} has no mattermost/bin/mattermost
+          ({{ _tb_extract.stderr | trim | truncate(200) }}), so it isn't laid out like a Mattermost release.
+          Build it with make build-linux-{{ mmd_arch }} build-client package-linux-{{ mmd_arch }} and use the
+          .tar.gz it leaves in dist/.{% endif %}
         quiet: true
 
     # Prints the version and build details and exits, without reading a config or
@@ -85,9 +92,9 @@
       failed_when: false
       check_mode: false
 
-    - name: Note the edition
+    - name: Note whether it carries the Enterprise licence
       ansible.builtin.set_fact:
-        _tb_enterprise: "{{ _tb_found.results[1].stat.exists }}"
+        _tb_has_licence: "{{ _tb_found.results[2].stat.exists }}"
   always:
     - name: Remove the temporary copy
       ansible.builtin.file:
@@ -105,8 +112,9 @@
       {%- endfor -%}
       {{ out }}
 
-- name: Settle the version
+- name: Settle the version and edition
   ansible.builtin.set_fact:
+    _tb_enterprise: "{{ (_tb_info['Build Enterprise Ready'] | default(_tb_has_licence | string)) | lower == 'true' }}"
     _tb_reported: "{{ _tb_info['Version'] | default('') }}"
     _tb_version_final: "{{ mattermost_version if mattermost_version | length > 0 else _tb_info['Version'] | default('') }}"
 
@@ -114,9 +122,13 @@
   ansible.builtin.assert:
     that: _tb_version_final | length > 0
     fail_msg: >-
-      Couldn't ask {{ mattermost_tarball }} for its version: bin/mattermost version exited {{ _tb_version.rc }}.
-      {{ _tb_version.stderr | trim | truncate(300) }} If fapolicyd or a noexec /tmp stopped it running, or it
-      printed no version, set mattermost_version to the version the build is, e.g. 12.2.0.
+      {% if 'Exec format error' in (_tb_version.msg | default('')) %}{{ mattermost_tarball }} is built for
+      another architecture than this {{ mmd_arch }} server. Build it with make build-linux-{{ mmd_arch }}
+      build-client package-linux-{{ mmd_arch }}.
+      {% else %}Couldn't ask {{ mattermost_tarball }} for its version: bin/mattermost version exited {{ _tb_version.rc }}.
+      {{ (_tb_version.stderr | default('') or _tb_version.msg | default('')) | trim | truncate(300) }} If fapolicyd
+      or a noexec /tmp stopped it running, or it printed no version, set mattermost_version to the version the
+      build is, e.g. 12.2.0.{% endif %}
     quiet: true
 
 - name: Stop if mattermost_version and the build disagree
@@ -142,8 +154,8 @@
   ansible.builtin.assert:
     that: mattermost_edition != 'enterprise' or _tb_enterprise | bool
     fail_msg: >-
-      mattermost_edition is enterprise, but {{ mattermost_tarball }} is a Team Edition build (it has no
-      ENTERPRISE-EDITION-LICENSE.txt). Build it with the enterprise repo checked out next to the mattermost
+      mattermost_edition is enterprise, but {{ mattermost_tarball }} is a Team Edition build (mattermost version
+      says Build Enterprise Ready: false). Build it with the enterprise repo checked out next to the mattermost
       repo, or set mattermost_edition: team.
     quiet: true
 

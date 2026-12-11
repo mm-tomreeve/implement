@@ -847,8 +847,15 @@ To try an unreleased Mattermost, for example `master` on a lab cluster, build a 
 point `mattermost_tarball` at it. Everything else still comes from the usual place.
 
 ```bash
-# In the mattermost repo, with the enterprise repo checked out next to it for an Enterprise build
-make package-linux-amd64          # leaves dist/mattermost-enterprise-linux-amd64.tar.gz
+# In mattermost/server, with the enterprise repo checked out next to the mattermost repo for an
+# Enterprise build (or point BUILD_ENTERPRISE_DIR=/path/to/enterprise at it)
+make build-linux-amd64 build-client package-linux-amd64   # -arm64 for arm64 servers
+# leaves dist/mattermost-enterprise-linux-amd64.tar.gz
+
+# Built on a Mac, that tarball keeps all but the binaries under ../mattermost/, which
+# GNU tar won't unpack. Repack it into the release layout first:
+mkdir repack && tar -xzf dist/mattermost-enterprise-linux-amd64.tar.gz -C repack -s ',^\.\./,,'
+COPYFILE_DISABLE=1 tar --no-xattrs -C repack -czf mattermost-enterprise-linux-amd64.tar.gz mattermost
 ```
 
 ```yaml
