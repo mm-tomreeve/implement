@@ -8,7 +8,8 @@ and the confirmation screen use it as well. It:
 1. checks the OS,
 2. expands `deploy_profiles` and adds `deploy_components` to get `mmd_selected`, in the
    install order from `mmd_component_order`. Exporters are added when Prometheus is local or
-   `deploy_monitoring_exporters` is on.
+   `deploy_monitoring_exporters` is on. Loki and the collector come first, so the logs a
+   fresh install writes (the schema migrations, the first start) are shipped too.
 3. works out the wiring (`wiring.yml`): where the database is, what Nginx proxies to, which
    URL Mattermost uses for rtcd and OpenSearch, what binds to localhost and what doesn't,
 4. checks the hard dependencies in `mmd_dependency_checks` and stops if one fails,

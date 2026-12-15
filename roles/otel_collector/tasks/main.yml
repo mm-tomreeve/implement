@@ -90,6 +90,12 @@
     enabled: true
     daemon_reload: true
 
+# Restart now, not at the next role's flush. Left pending, it can land just as a
+# component creates its log, and a collector that restarts onto a log file it has
+# no read position for skips to its end.
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
 - name: Open the collector's metrics to Prometheus servers
   ansible.builtin.include_role:
     name: common
