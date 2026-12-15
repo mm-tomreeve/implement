@@ -36,9 +36,14 @@ mmd_profiles:
     description: Everything on one box. Lab and proof-of-concept use only.
     components: [postgresql, mattermost, nginx, rtcd, calls_offloader, opensearch, prometheus, loki, grafana]
 
-# Install order. Things other components depend on come first.
+# Install order. Things other components depend on come first. Loki and the
+# collector come before anything whose logs they ship: on a fresh install the
+# collector then reads each log file from its first line, while start_at: end
+# still keeps it from backfilling a log that was there before it.
 mmd_component_order:
   - nfs
+  - loki
+  - otel_collector
   - postgresql
   - opensearch
   - rtcd
@@ -50,7 +55,5 @@ mmd_component_order:
   - nginx_exporter
   - opensearch_exporter
   - blackbox_exporter
-  - loki
-  - otel_collector
   - prometheus
   - grafana
